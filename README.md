@@ -333,6 +333,16 @@ for _, f := range result.Files {
 }
 ```
 
+`Compare` reads at most 512 MiB per file and per archive, and 100,000 files per archive. `CompareWithOptions` sets other limits. Exceeding one returns an error wrapping `archives.ErrEntrySizeLimit`, `archives.ErrDecompressLimit` or `archives.ErrEntryLimit`, not a partial diff:
+
+```go
+result, err := diff.CompareWithOptions(oldReader, newReader, diff.Options{
+	MaxEntryBytes:    16 << 20,
+	MaxExpandedBytes: 64 << 20,
+	MaxEntries:       10_000,
+})
+```
+
 ## Supported formats
 
 - `.zip`, `.jar`, `.whl`, `.nupkg`, `.egg`, `.vsix` (ZIP-based; members stored or compressed with Deflate, bzip2, zstd or xz)

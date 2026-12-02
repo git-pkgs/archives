@@ -51,13 +51,31 @@ func TestCompareWithOptionsLimits(t *testing.T) {
 		oldR, newR func(t *testing.T) archives.Reader
 		opts       Options
 		want       error
+		archive    string
 	}{
 		{
-			name: "compressed entry over entry limit",
-			oldR: func(t *testing.T) archives.Reader { return openTarGz(t, small) },
-			newR: func(t *testing.T) archives.Reader { return openZipOfZeros(t, "a.txt", 1<<20) },
-			opts: Options{MaxEntryBytes: 64 << 10},
-			want: archives.ErrEntrySizeLimit,
+			name:    "compressed entry over entry limit",
+			oldR:    func(t *testing.T) archives.Reader { return openTarGz(t, small) },
+			newR:    func(t *testing.T) archives.Reader { return openZipOfZeros(t, "a.txt", 1<<20) },
+			opts:    Options{MaxEntryBytes: 64 << 10},
+			want:    archives.ErrEntrySizeLimit,
+			archive: "reading new archive",
+		},
+		{
+			name:    "deleted file over entry limit",
+			oldR:    func(t *testing.T) archives.Reader { return openZipOfZeros(t, "gone.txt", 1<<20) },
+			newR:    func(t *testing.T) archives.Reader { return openTarGz(t, small) },
+			opts:    Options{MaxEntryBytes: 64 << 10},
+			want:    archives.ErrEntrySizeLimit,
+			archive: "reading old archive",
+		},
+		{
+			name:    "modified file over entry limit in old archive",
+			oldR:    func(t *testing.T) archives.Reader { return openZipOfZeros(t, "a.txt", 1<<20) },
+			newR:    func(t *testing.T) archives.Reader { return openTarGz(t, small) },
+			opts:    Options{MaxEntryBytes: 64 << 10},
+			want:    archives.ErrEntrySizeLimit,
+			archive: "reading old archive",
 		},
 		{
 			name: "files over expanded limit",
@@ -65,8 +83,9 @@ func TestCompareWithOptionsLimits(t *testing.T) {
 			newR: func(t *testing.T) archives.Reader {
 				return openTarGz(t, map[string]string{"a.txt": strings.Repeat("x", 600), "b.txt": strings.Repeat("y", 600)})
 			},
-			opts: Options{MaxEntryBytes: 1000, MaxExpandedBytes: 1000},
-			want: archives.ErrDecompressLimit,
+			opts:    Options{MaxEntryBytes: 1000, MaxExpandedBytes: 1000},
+			want:    archives.ErrDecompressLimit,
+			archive: "reading new archive",
 		},
 		{
 			name: "too many files",
@@ -74,14 +93,18 @@ func TestCompareWithOptionsLimits(t *testing.T) {
 			newR: func(t *testing.T) archives.Reader {
 				return openTarGz(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
 			},
-			opts: Options{MaxEntries: 2},
-			want: archives.ErrEntryLimit,
+			opts:    Options{MaxEntries: 2},
+			want:    archives.ErrEntryLimit,
+			archive: "listing new archive",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := CompareWithOptions(tc.oldR(t), tc.newR(t), tc.opts)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("CompareWithOptions = %v, %v, want an error wrapping %v", result, err, tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.archive) {
+				t.Errorf("error %q does not name the archive (%q)", err, tc.archive)
 			}
 		})
 	}
@@ -99,9 +122,36 @@ func TestCompareWithOptionsWithinLimits(t *testing.T) {
 	}
 }
 
+func TestCompareWithOptionsSkipsLineDiffOverMaxDiffBytes(t *testing.T) {
+	lines := strings.Repeat("\n", 4096)
+	oldR := openTarGz(t, map[string]string{"gone.txt": lines, "changed.txt": "a\n", "small.txt": "a\n"})
+	newR := openTarGz(t, map[string]string{"added.txt": lines, "changed.txt": lines, "small.txt": "a\nb\n"})
+	result, err := CompareWithOptions(oldR, newR, Options{MaxDiffBytes: 1024})
+	if err != nil {
+		t.Fatalf("CompareWithOptions: %v", err)
+	}
+	files := map[string]FileDiff{}
+	for _, f := range result.Files {
+		files[f.Path] = f
+	}
+	for path, wantType := range map[string]string{"gone.txt": TypeDeleted, "added.txt": TypeAdded, "changed.txt": TypeModified} {
+		f, ok := files[path]
+		if !ok {
+			t.Errorf("%s missing from result", path)
+			continue
+		}
+		if f.Type != wantType || f.Diff != "" || f.LinesAdded != 0 || f.LinesDeleted != 0 || f.IsBinary {
+			t.Errorf("%s = %+v, want %s with no diff or line counts", path, f, wantType)
+		}
+	}
+	if f := files["small.txt"]; f.Diff == "" || f.LinesAdded != 1 {
+		t.Errorf("small.txt = %+v, want a line diff with one added line", f)
+	}
+}
+
 func TestOptionsDefaults(t *testing.T) {
 	got, err := Options{}.withDefaults()
-	want := Options{MaxEntryBytes: 512 << 20, MaxExpandedBytes: 512 << 20, MaxEntries: 100_000}
+	want := Options{MaxEntryBytes: 512 << 20, MaxExpandedBytes: 512 << 20, MaxEntries: 100_000, MaxDiffBytes: 4 << 20}
 	if err != nil || got != want {
 		t.Fatalf("Options{}.withDefaults() = %+v, %v, want %+v", got, err, want)
 	}

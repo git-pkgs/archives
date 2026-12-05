@@ -182,6 +182,7 @@ func archiveFormat(detected string) string {
 
 // OpenWithPrefix opens an archive and strips the given prefix from all paths.
 // This is useful for npm packages which wrap content in a "package/" directory.
+// The prefix names a directory, so "package" and "package/" strip the same paths.
 //
 //nolint:ireturn // factory function returning interface by design
 func OpenWithPrefix(filename string, content io.Reader, stripPrefix string) (Reader, error) {
@@ -210,7 +211,7 @@ func wrapPrefix(reader Reader, stripPrefix string) Reader {
 	if stripPrefix == "" {
 		return reader
 	}
-	return &prefixStripper{reader: reader, prefix: stripPrefix}
+	return &prefixStripper{reader: reader, prefix: strings.TrimRight(stripPrefix, "/") + "/"}
 }
 
 // detectFormat determines archive format from filename extension.

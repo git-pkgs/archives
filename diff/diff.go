@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -284,7 +285,13 @@ func (b *readBudget) read(path string) ([]byte, error) {
 	defer func() { _ = rc.Close() }()
 
 	limit := min(b.opts.MaxEntryBytes, b.remaining)
-	content, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	// Read one byte past the limit to detect going over it, unless the
+	// limit is already the largest int64, where limit+1 would overflow.
+	var r io.Reader = rc
+	if limit < math.MaxInt64 {
+		r = io.LimitReader(rc, limit+1)
+	}
+	content, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s archive: %w", b.label, err)
 	}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"testing"
 
@@ -147,6 +148,18 @@ func TestCompareWithOptionsSkipsLineDiffOverMaxDiffBytes(t *testing.T) {
 	}
 	if f := files["small.txt"]; f.Diff == "" || f.LinesAdded != 1 {
 		t.Errorf("small.txt = %+v, want a line diff with one added line", f)
+	}
+}
+
+func TestCompareWithOptionsMaxInt64Limits(t *testing.T) {
+	oldR := openTarGz(t, map[string]string{"a.txt": "old\n"})
+	newR := openTarGz(t, map[string]string{"a.txt": "new\n"})
+	result, err := CompareWithOptions(oldR, newR, Options{MaxEntryBytes: math.MaxInt64, MaxExpandedBytes: math.MaxInt64})
+	if err != nil {
+		t.Fatalf("CompareWithOptions: %v", err)
+	}
+	if result.FilesChanged != 1 || result.TotalAdded != 1 || result.TotalDeleted != 1 {
+		t.Errorf("result = %+v, want a.txt modified with one line added and one deleted", result)
 	}
 }
 

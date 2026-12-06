@@ -279,14 +279,14 @@ type readBudget struct {
 func (b *readBudget) read(path string) ([]byte, error) {
 	rc, err := b.reader.Extract(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading %s archive: %w", b.label, err)
 	}
 	defer func() { _ = rc.Close() }()
 
 	limit := min(b.opts.MaxEntryBytes, b.remaining)
 	content, err := io.ReadAll(io.LimitReader(rc, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading %s archive: %w", b.label, err)
 	}
 	if int64(len(content)) > limit {
 		if limit == b.opts.MaxEntryBytes {

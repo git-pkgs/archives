@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -161,5 +162,48 @@ func TestCompareWithOptionsRejectsNegativeLimits(t *testing.T) {
 	r := openTarGz(t, map[string]string{"a.txt": "a\n"})
 	if _, err := CompareWithOptions(r, r, Options{MaxEntries: -1}); err == nil {
 		t.Fatal("CompareWithOptions accepted a negative limit")
+	}
+}
+
+// limitReader is an archive whose reader reports a limit itself, as the zip
+// zstd and xz readers do for an oversized window or dictionary.
+type limitReader struct {
+	archives.Reader
+	onExtract bool
+}
+
+func (r limitReader) List() ([]archives.FileInfo, error) {
+	return []archives.FileInfo{{Path: "a.txt"}}, nil
+}
+
+func (r limitReader) Extract(string) (io.ReadCloser, error) {
+	err := errors.Join(archives.ErrDecompressLimit, errors.New("window too large"))
+	if r.onExtract {
+		return nil, err
+	}
+	return io.NopCloser(io.MultiReader(strings.NewReader("a"), errReader{err})), nil
+}
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestCompareWithOptionsLabelsReaderLimitErrors(t *testing.T) {
+	small := openTarGz(t, map[string]string{"a.txt": "a\n"})
+	for _, tc := range []struct {
+		name     string
+		oldR     archives.Reader
+		newR     archives.Reader
+		wantText string
+	}{
+		{"extract in old archive", limitReader{onExtract: true}, small, "reading old archive"},
+		{"read in new archive", small, limitReader{}, "reading new archive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CompareWithOptions(tc.oldR, tc.newR, Options{})
+			if !errors.Is(err, archives.ErrDecompressLimit) || !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("CompareWithOptions = %v, want ErrDecompressLimit from the %s", err, tc.wantText)
+			}
+		})
 	}
 }

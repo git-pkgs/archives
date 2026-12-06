@@ -46,11 +46,13 @@ const (
 	defaultMaxBytes     int64 = 512 << 20
 	defaultMaxEntries         = 100_000
 	defaultMaxDiffBytes int64 = 4 << 20
+	defaultMaxDiffTotal int64 = 16 << 20
 )
 
 // Options limits what Compare reads from each archive. Zero values use
 // 512 MiB for byte limits and 100,000 entries, as archives.StreamOptions does,
-// and 4 MiB for MaxDiffBytes; negative values are invalid.
+// 4 MiB for MaxDiffBytes and 16 MiB for MaxDiffTotalBytes; negative values are
+// invalid.
 type Options struct {
 	// MaxEntryBytes caps one file's decompressed size.
 	MaxEntryBytes int64
@@ -61,10 +63,13 @@ type Options struct {
 	// MaxDiffBytes caps the size of a text file that gets a line diff. A
 	// larger file is still reported, with an empty Diff and zero line counts.
 	MaxDiffBytes int64
+	// MaxDiffTotalBytes caps the Diff text produced across all files. Once it
+	// is reached, later text files are reported like a file over MaxDiffBytes.
+	MaxDiffTotalBytes int64
 }
 
 func (o Options) withDefaults() (Options, error) {
-	if o.MaxEntryBytes < 0 || o.MaxExpandedBytes < 0 || o.MaxEntries < 0 || o.MaxDiffBytes < 0 {
+	if o.MaxEntryBytes < 0 || o.MaxExpandedBytes < 0 || o.MaxEntries < 0 || o.MaxDiffBytes < 0 || o.MaxDiffTotalBytes < 0 {
 		return o, errors.New("diff limits must not be negative")
 	}
 	if o.MaxEntryBytes == 0 {
@@ -78,6 +83,9 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.MaxDiffBytes == 0 {
 		o.MaxDiffBytes = defaultMaxDiffBytes
+	}
+	if o.MaxDiffTotalBytes == 0 {
+		o.MaxDiffTotalBytes = defaultMaxDiffTotal
 	}
 	return o, nil
 }
@@ -99,6 +107,7 @@ func CompareWithOptions(oldReader, newReader archives.Reader, opts Options) (*Co
 	}
 	oldBudget := &readBudget{label: "old", reader: oldReader, opts: opts, remaining: opts.MaxExpandedBytes}
 	newBudget := &readBudget{label: "new", reader: newReader, opts: opts, remaining: opts.MaxExpandedBytes}
+	diffs := &diffBudget{maxFile: opts.MaxDiffBytes, maxTotal: opts.MaxDiffTotalBytes}
 
 	oldFiles, err := oldReader.List()
 	if err != nil {
@@ -157,7 +166,7 @@ func CompareWithOptions(oldReader, newReader archives.Reader, opts Options) (*Co
 		oldExists := oldMap[path]
 		newExists := newMap[path]
 
-		fileDiff, ok, err := compareFile(path, oldExists, newExists, oldBudget, newBudget, opts.MaxDiffBytes)
+		fileDiff, ok, err := compareFile(path, oldExists, newExists, oldBudget, newBudget, diffs)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +194,7 @@ func CompareWithOptions(oldReader, newReader archives.Reader, opts Options) (*Co
 // compareFile compares a single file between old and new archives.
 // Returns the diff and false if the file should be skipped, or an error when
 // reading it exceeds a limit.
-func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, newBudget *readBudget, maxDiff int64) (FileDiff, bool, error) {
+func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, newBudget *readBudget, diffs *diffBudget) (FileDiff, bool, error) {
 	inOld := oldInfo.Path != ""
 	inNew := newInfo.Path != ""
 
@@ -199,7 +208,7 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 		if err == nil {
 			if !isDiffableText(content) {
 				fd.IsBinary = true
-			} else if int64(len(content)) <= maxDiff {
+			} else if diffs.allows(content) {
 				fd.LinesDeleted = countLines(content)
 			}
 		}
@@ -214,9 +223,10 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 		if err == nil {
 			if !isDiffableText(content) {
 				fd.IsBinary = true
-			} else if int64(len(content)) <= maxDiff {
+			} else if diffs.allows(content) {
 				fd.Diff = generateAddedDiff(path, content)
 				fd.LinesAdded = countLines(content)
+				diffs.spend(fd.Diff)
 			}
 		}
 		return fd, true, nil
@@ -240,15 +250,37 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 		fd := FileDiff{Path: path, Type: TypeModified}
 		if !isDiffableText(oldContent) || !isDiffableText(newContent) {
 			fd.IsBinary = true
-		} else if int64(len(oldContent)) <= maxDiff && int64(len(newContent)) <= maxDiff {
+		} else if diffs.allows(oldContent, newContent) {
 			diffText, added, deleted := generateUnifiedDiff(path, oldContent, newContent)
 			fd.Diff = diffText
 			fd.LinesAdded = added
 			fd.LinesDeleted = deleted
+			diffs.spend(fd.Diff)
 		}
 		return fd, true, nil
 	}
 }
+
+// diffBudget decides which text files get a line diff: each must be within
+// maxFile, and the Diff text so far must be under maxTotal. Checking before
+// each file lets the total overshoot by at most one file's diff.
+type diffBudget struct {
+	maxFile, maxTotal, used int64
+}
+
+func (d *diffBudget) allows(contents ...[]byte) bool {
+	if d.used >= d.maxTotal {
+		return false
+	}
+	for _, c := range contents {
+		if int64(len(c)) > d.maxFile {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *diffBudget) spend(diff string) { d.used += int64(len(diff)) }
 
 func checkEntryCount(files []archives.FileInfo, limit int) error {
 	n := 0

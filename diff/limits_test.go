@@ -163,9 +163,39 @@ func TestCompareWithOptionsMaxInt64Limits(t *testing.T) {
 	}
 }
 
+func TestCompareWithOptionsStopsDiffsAtMaxDiffTotalBytes(t *testing.T) {
+	// Each file's diff is "+++/---" headers plus "+\n" per line, so about
+	// 2 KiB: under MaxDiffBytes, but three of them pass a 5 KiB total.
+	lines := strings.Repeat("\n", 1024)
+	oldFiles := map[string]string{"c.txt": "c\n", "e.txt": "e\n", "f.txt": lines}
+	newFiles := map[string]string{"a.txt": lines, "b.txt": lines, "c.txt": lines, "d.txt": lines, "e.txt": lines}
+	result, err := CompareWithOptions(openTarGz(t, oldFiles), openTarGz(t, newFiles), Options{MaxDiffBytes: 4096, MaxDiffTotalBytes: 5 << 10})
+	if err != nil {
+		t.Fatalf("CompareWithOptions = %v, want nil", err)
+	}
+	if len(result.Files) != 6 {
+		t.Fatalf("got %d files, want 6: every file listed", len(result.Files))
+	}
+	var total int64
+	for _, f := range result.Files {
+		withDiff := f.Diff != "" || f.LinesAdded != 0 || f.LinesDeleted != 0
+		if total < 5<<10 {
+			if !withDiff {
+				t.Errorf("%s has no diff with %d bytes of diff so far, want one", f.Path, total)
+			}
+		} else if withDiff {
+			t.Errorf("%s = %+v after the budget was reached, want no diff or line counts", f.Path, f)
+		}
+		total += int64(len(f.Diff))
+	}
+	if got := result.Files[len(result.Files)-1]; got.Path != "f.txt" || got.Type != TypeDeleted {
+		t.Errorf("last file = %+v, want deleted f.txt", got)
+	}
+}
+
 func TestOptionsDefaults(t *testing.T) {
 	got, err := Options{}.withDefaults()
-	want := Options{MaxEntryBytes: 512 << 20, MaxExpandedBytes: 512 << 20, MaxEntries: 100_000, MaxDiffBytes: 4 << 20}
+	want := Options{MaxEntryBytes: 512 << 20, MaxExpandedBytes: 512 << 20, MaxEntries: 100_000, MaxDiffBytes: 4 << 20, MaxDiffTotalBytes: 16 << 20}
 	if err != nil || got != want {
 		t.Fatalf("Options{}.withDefaults() = %+v, %v, want %+v", got, err, want)
 	}
@@ -173,8 +203,10 @@ func TestOptionsDefaults(t *testing.T) {
 
 func TestCompareWithOptionsRejectsNegativeLimits(t *testing.T) {
 	r := openTarGz(t, map[string]string{"a.txt": "a\n"})
-	if _, err := CompareWithOptions(r, r, Options{MaxEntries: -1}); err == nil {
-		t.Fatal("CompareWithOptions accepted a negative limit")
+	for _, opts := range []Options{{MaxEntries: -1}, {MaxDiffBytes: -1}, {MaxDiffTotalBytes: -1}} {
+		if _, err := CompareWithOptions(r, r, opts); err == nil {
+			t.Errorf("CompareWithOptions(%+v) accepted a negative limit", opts)
+		}
 	}
 }
 

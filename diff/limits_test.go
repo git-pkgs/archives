@@ -142,11 +142,11 @@ func TestCompareWithOptionsSkipsLineDiffOverMaxDiffBytes(t *testing.T) {
 			t.Errorf("%s missing from result", path)
 			continue
 		}
-		if f.Type != wantType || f.Diff != "" || f.LinesAdded != 0 || f.LinesDeleted != 0 || f.IsBinary {
+		if f.Type != wantType || !f.DiffOmitted || f.Diff != "" || f.LinesAdded != 0 || f.LinesDeleted != 0 || f.IsBinary {
 			t.Errorf("%s = %+v, want %s with no diff or line counts", path, f, wantType)
 		}
 	}
-	if f := files["small.txt"]; f.Diff == "" || f.LinesAdded != 1 {
+	if f := files["small.txt"]; f.DiffOmitted || f.Diff == "" || f.LinesAdded != 1 {
 		t.Errorf("small.txt = %+v, want a line diff with one added line", f)
 	}
 }
@@ -180,10 +180,10 @@ func TestCompareWithOptionsStopsDiffsAtMaxDiffTotalBytes(t *testing.T) {
 	for _, f := range result.Files {
 		withDiff := f.Diff != "" || f.LinesAdded != 0 || f.LinesDeleted != 0
 		if total < 5<<10 {
-			if !withDiff {
+			if !withDiff || f.DiffOmitted {
 				t.Errorf("%s has no diff with %d bytes of diff so far, want one", f.Path, total)
 			}
-		} else if withDiff {
+		} else if withDiff || !f.DiffOmitted {
 			t.Errorf("%s = %+v after the budget was reached, want no diff or line counts", f.Path, f)
 		}
 		total += int64(len(f.Diff))
@@ -250,5 +250,25 @@ func TestCompareWithOptionsLabelsReaderLimitErrors(t *testing.T) {
 				t.Fatalf("CompareWithOptions = %v, want ErrDecompressLimit from the %s", err, tc.wantText)
 			}
 		})
+	}
+}
+
+type unreadableArchive struct{ archives.Reader }
+
+func (unreadableArchive) Extract(string) (io.ReadCloser, error) {
+	return nil, io.ErrUnexpectedEOF
+}
+
+func TestCompareUnreadableFileHasNoSizeOmission(t *testing.T) {
+	newR := unreadableArchive{openTarGz(t, map[string]string{"added.txt": "a"})}
+	result, err := Compare(openTarGz(t, nil), newR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %+v, want one added file", result.Files)
+	}
+	if f := result.Files[0]; f.Type != TypeAdded || f.Diff != "" || f.DiffOmitted {
+		t.Errorf("file = %+v, want an unreadable addition without a size omission", f)
 	}
 }

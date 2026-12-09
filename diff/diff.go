@@ -62,7 +62,8 @@ type Options struct {
 	// MaxEntries caps the number of files listed in one archive.
 	MaxEntries int
 	// MaxDiffBytes caps the size of a text file that gets a line diff. A
-	// larger file is still reported, with an empty Diff and zero line counts.
+	// larger file is still reported, with DiffOmitted set, an empty Diff and
+	// zero line counts.
 	MaxDiffBytes int64
 	// MaxDiffTotalBytes caps the Diff text produced across all files. Once it
 	// is reached, later text files are reported like a file over MaxDiffBytes.

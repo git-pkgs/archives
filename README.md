@@ -333,7 +333,7 @@ for _, f := range result.Files {
 }
 ```
 
-`Compare` reads at most 512 MiB per file and per archive, and 100,000 files per archive. `CompareWithOptions` sets other limits. Exceeding one returns an error wrapping `archives.ErrEntrySizeLimit`, `archives.ErrDecompressLimit` or `archives.ErrEntryLimit`, not a partial diff. A text file over `MaxDiffBytes` (4 MiB by default) is still listed, without a line diff or line counts. Once the diff text of one comparison reaches `MaxDiffTotalBytes` (16 MiB by default), later text files are listed the same way:
+`Compare` reads at most 512 MiB per file and per archive, and 100,000 files per archive. `CompareWithOptions` sets other limits. Exceeding one returns an error wrapping `archives.ErrEntrySizeLimit`, `archives.ErrDecompressLimit` or `archives.ErrEntryLimit`, not a partial diff. A text file over `MaxDiffBytes` (4 MiB by default) is still listed with `DiffOmitted` set, without a line diff or line counts. Once the diff text of one comparison reaches `MaxDiffTotalBytes` (16 MiB by default), later text files are listed the same way:
 
 ```go
 result, err := diff.CompareWithOptions(oldReader, newReader, diff.Options{

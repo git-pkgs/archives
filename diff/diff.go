@@ -27,6 +27,7 @@ type FileDiff struct {
 	Type         string `json:"type"` // "modified", "added", "deleted", "renamed"
 	OldPath      string `json:"old_path,omitempty"`
 	Diff         string `json:"diff,omitempty"`
+	DiffOmitted  bool   `json:"diff_omitted,omitempty"` // A diff size limit excluded this file from the line counts.
 	IsBinary     bool   `json:"is_binary,omitempty"`
 	LinesAdded   int    `json:"lines_added"`
 	LinesDeleted int    `json:"lines_deleted"`
@@ -61,7 +62,8 @@ type Options struct {
 	// MaxEntries caps the number of files listed in one archive.
 	MaxEntries int
 	// MaxDiffBytes caps the size of a text file that gets a line diff. A
-	// larger file is still reported, with an empty Diff and zero line counts.
+	// larger file is still reported, with DiffOmitted set, an empty Diff and
+	// zero line counts.
 	MaxDiffBytes int64
 	// MaxDiffTotalBytes caps the Diff text produced across all files. Once it
 	// is reached, later text files are reported like a file over MaxDiffBytes.
@@ -206,9 +208,12 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 			return FileDiff{}, false, err
 		}
 		if err == nil {
-			if !isDiffableText(content) {
+			switch {
+			case !isDiffableText(content):
 				fd.IsBinary = true
-			} else if diffs.allows(content) {
+			case !diffs.allows(content):
+				fd.DiffOmitted = true
+			default:
 				fd.LinesDeleted = countLines(content)
 			}
 		}
@@ -221,9 +226,12 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 			return FileDiff{}, false, err
 		}
 		if err == nil {
-			if !isDiffableText(content) {
+			switch {
+			case !isDiffableText(content):
 				fd.IsBinary = true
-			} else if diffs.allows(content) {
+			case !diffs.allows(content):
+				fd.DiffOmitted = true
+			default:
 				fd.Diff = generateAddedDiff(path, content)
 				fd.LinesAdded = countLines(content)
 				diffs.spend(fd.Diff)
@@ -248,9 +256,12 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 		}
 
 		fd := FileDiff{Path: path, Type: TypeModified}
-		if !isDiffableText(oldContent) || !isDiffableText(newContent) {
+		switch {
+		case !isDiffableText(oldContent) || !isDiffableText(newContent):
 			fd.IsBinary = true
-		} else if diffs.allows(oldContent, newContent) {
+		case !diffs.allows(oldContent, newContent):
+			fd.DiffOmitted = true
+		default:
 			diffText, added, deleted := generateUnifiedDiff(path, oldContent, newContent)
 			fd.Diff = diffText
 			fd.LinesAdded = added

@@ -194,6 +194,28 @@ func TestBrowserPrefixAndDuplicates(t *testing.T) {
 	}
 }
 
+func TestBrowserListDirNoDuplicatesWithLateDirEntry(t *testing.T) {
+	// A late explicit dir entry must not duplicate the synthesised one,
+	// and similarly prefixed siblings must stay separate.
+	names := []string{"dir/one", "dirx/two", "dir/sub/three", "dir/"}
+	data := streamTestArchive(t, "test.zip", browseTar(t, names...))
+	b, err := OpenBrowser("test.zip", bytes.NewReader(data), nil, BrowseOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := b.ListDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	if !reflect.DeepEqual(paths, []string{"dir/", "dirx/"}) {
+		t.Fatalf("ListDir = %v, want [dir/ dirx/]", paths)
+	}
+}
+
 func TestBrowserContentDetection(t *testing.T) {
 	for _, format := range []string{"test.zip", "test.tar.gz"} {
 		data := streamTestArchive(t, format, browseTar(t, "README.md"))

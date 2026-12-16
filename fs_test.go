@@ -149,6 +149,18 @@ func TestFSDirectoryReads(t *testing.T) {
 	}
 }
 
+func TestFSReadDirOnRegularFile(t *testing.T) {
+	f := openTestFS(t, "test.zip", createTestZip(), "")
+	file, err := f.Open("src/util/helper.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.(fs.ReadDirFile).ReadDir(-1); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("ReadDir on regular file = %v, want ErrInvalid", err)
+	}
+}
+
 func TestFSClosedFiles(t *testing.T) {
 	f := openTestFS(t, "test.zip", createTestZip(), "")
 	for _, name := range []string{"README.md", "."} {

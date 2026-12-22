@@ -371,7 +371,7 @@ if err != nil {
 fmt.Println(packages.Len())
 ```
 
-Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. Signatures are not verified, data blocks are not checked against the hashes in the tree and `Open` does not read ADB packages yet.
+Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed or corrupt file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. An error from the input itself is wrapped without `adb.ErrFormat`. Signatures are not verified, data blocks are not checked against the hashes in the tree and `Open` does not read ADB packages yet.
 
 ## Supported formats
 

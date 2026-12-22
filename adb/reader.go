@@ -84,6 +84,7 @@ const (
 // returned by Root are.
 type Reader struct {
 	r      *limitedReader
+	input  *inputReader
 	closer io.Closer
 	schema Schema
 	root   Value
@@ -104,11 +105,12 @@ func NewReader(r io.Reader, options Options) (*Reader, error) {
 	if limit == 0 {
 		limit = defaultMaxDecompressed
 	}
-	content, closer, err := decompressed(r)
+	input := &inputReader{r: r}
+	content, closer, err := decompressed(input)
 	if err != nil {
 		return nil, err
 	}
-	a := &Reader{r: &limitedReader{r: content, remaining: limit, limit: limit}, closer: closer}
+	a := &Reader{r: &limitedReader{r: content, remaining: limit, limit: limit}, input: input, closer: closer}
 	if err := a.readTree(); err != nil {
 		_ = a.Close()
 		return nil, err
@@ -117,17 +119,17 @@ func NewReader(r io.Reader, options Options) (*Reader, error) {
 }
 
 // decompressed returns the uncompressed stream, which starts with "ADB.".
-func decompressed(r io.Reader) (io.Reader, io.Closer, error) {
-	br := bufio.NewReader(r)
+func decompressed(input *inputReader) (io.Reader, io.Closer, error) {
+	br := bufio.NewReader(input)
 	magic, err := br.Peek(magicSize)
 	if err != nil {
-		return nil, nil, readError("file header", err)
+		return nil, nil, input.readError("file header", err)
 	}
 	if string(magic[:magicSize-1]) != "ADB" {
 		return nil, nil, fmt.Errorf("%w: bad magic %q", ErrFormat, magic)
 	}
 
-	algorithm := byte(compressionNone)
+	var algorithm byte
 	switch magic[magicSize-1] {
 	case '.':
 		return br, nil, nil
@@ -137,7 +139,7 @@ func decompressed(r io.Reader) (io.Reader, io.Closer, error) {
 	case 'c':
 		var header [magicSize + 2]byte // magic, algorithm, level
 		if _, err := io.ReadFull(br, header[:]); err != nil {
-			return nil, nil, readError("compression header", err)
+			return nil, nil, input.readError("compression header", err)
 		}
 		algorithm = header[magicSize]
 	default:
@@ -164,7 +166,7 @@ func decompressed(r io.Reader) (io.Reader, io.Closer, error) {
 func (a *Reader) readTree() error {
 	var header [2 * magicSize]byte
 	if _, err := io.ReadFull(a.r, header[:]); err != nil {
-		return readError("file header", err)
+		return a.input.readError("file header", err)
 	}
 	if string(header[:magicSize]) != "ADB." {
 		return fmt.Errorf("%w: bad magic %q", ErrFormat, header[:magicSize])
@@ -174,7 +176,7 @@ func (a *Reader) readTree() error {
 	blockType, err := a.readBlockHeader()
 	if err != nil {
 		if err == io.EOF {
-			err = readError("ADB block", err)
+			err = a.input.readError("ADB block", err)
 		}
 		return err
 	}
@@ -190,7 +192,7 @@ func (a *Reader) readTree() error {
 	// Grow with the content, as the declared size is untrusted.
 	var tree bytes.Buffer
 	if _, err := io.CopyN(&tree, a.r, a.remaining); err != nil {
-		return readError("ADB block", err)
+		return a.input.readError("ADB block", err)
 	}
 	a.remaining = 0
 	data := tree.Bytes()
@@ -209,13 +211,13 @@ func (a *Reader) readBlockHeader() (uint32, error) {
 		if err == io.EOF {
 			return 0, err
 		}
-		return 0, readError("block header", err)
+		return 0, a.input.readError("block header", err)
 	}
 	word := binary.LittleEndian.Uint32(header[:])
 	blockType, size, headerSize := word>>blockTypeShift, uint64(word&blockValueMask), uint64(blockHeaderSize)
 	if blockType == blockExt {
 		if _, err := io.ReadFull(a.r, header[blockHeaderSize:]); err != nil {
-			return 0, readError("block header", err)
+			return 0, a.input.readError("block header", err)
 		}
 		blockType = word & blockValueMask
 		size = binary.LittleEndian.Uint64(header[extHeaderSize-8:])
@@ -254,7 +256,7 @@ func (a *Reader) next() (Block, error) {
 	// The two are skipped apart because their sum can overflow.
 	for _, n := range []int64{a.remaining, a.padding} {
 		if _, err := io.CopyN(io.Discard, a.r, n); err != nil {
-			return Block{}, readError("block", err)
+			return Block{}, a.input.readError("block", err)
 		}
 	}
 	a.remaining, a.padding = 0, 0
@@ -288,7 +290,7 @@ func (a *Reader) Read(p []byte) (int, error) {
 		err = nil
 	}
 	if err != nil {
-		a.err = readError("block", err)
+		a.err = a.input.readError("block", err)
 		return n, a.err
 	}
 	return n, nil
@@ -305,12 +307,34 @@ func (a *Reader) Close() error {
 	return closer.Close()
 }
 
-// readError wraps err, reporting an early end of input as ErrFormat.
-func readError(what string, err error) error {
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		return fmt.Errorf("%w: reading %s: %w", ErrFormat, what, io.ErrUnexpectedEOF)
+// inputReader keeps the error its input failed with, to tell it apart from the
+// errors a decompressor reports for corrupt data.
+type inputReader struct {
+	r   io.Reader
+	err error
+}
+
+func (i *inputReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if err != nil && err != io.EOF {
+		i.err = err
 	}
-	return fmt.Errorf("adb: reading %s: %w", what, err)
+	return n, err
+}
+
+// readError wraps err, which is ErrFormat unless the input failed or the
+// content is over the limit. The input's own error is used if it has one, as
+// decompressors can replace it.
+func (i *inputReader) readError(what string, err error) error {
+	switch {
+	case errors.Is(err, ErrDecompressLimit):
+		return fmt.Errorf("adb: reading %s: %w", what, err)
+	case i.err != nil:
+		return fmt.Errorf("adb: reading %s: %w", what, i.err)
+	case err == io.EOF:
+		err = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("%w: reading %s: %w", ErrFormat, what, err)
 }
 
 type limitedReader struct {

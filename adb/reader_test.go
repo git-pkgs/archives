@@ -369,8 +369,8 @@ func TestTruncated(t *testing.T) {
 			if err == nil {
 				err = drain(r)
 			}
-			if err == nil {
-				t.Errorf("%s cut to %d of %d bytes was accepted", name, size, len(compressed))
+			if !errors.Is(err, adb.ErrFormat) {
+				t.Errorf("%s cut to %d of %d bytes: err = %v, want ErrFormat", name, size, len(compressed), err)
 			}
 		}
 	}
@@ -389,16 +389,55 @@ func TestReadStopsAtTruncation(t *testing.T) {
 	}
 }
 
-func TestInputErrorIsKept(t *testing.T) {
-	data := fixture(t, "package-none.apk")
-	broken := errors.New("connection reset")
-	for _, size := range []int{0, 2, 6, 100, 800, 1000} {
-		r, err := adb.NewReader(io.MultiReader(bytes.NewReader(data[:size]), iotest.ErrReader(broken)), adb.Options{})
-		if err == nil {
-			err = drain(r)
+func TestCorruptCompression(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data    []byte
+		corrupt int // a byte whose change breaks the compressed stream itself
+	}{
+		"deflate": {fixture(t, "package-deflate.apk"), 8},
+		"zstd":    {zstdFile(t, fixture(t, "package-none.apk")), 20},
+	} {
+		for at := range tc.data {
+			for _, mask := range []byte{0x01, 0x80, 0xff} {
+				data := bytes.Clone(tc.data)
+				data[at] ^= mask
+				r, err := adb.NewReader(bytes.NewReader(data), adb.Options{})
+				if err == nil {
+					err = drain(r)
+					_ = r.Close()
+				}
+				if at == tc.corrupt && mask == 0xff && !errors.Is(err, adb.ErrFormat) {
+					t.Errorf("%s, byte %d: err = %v, want ErrFormat", name, at, err)
+				}
+				// Other changes can also alter content that is not checked here
+				// or declare a size over the limit.
+				if err != nil && !errors.Is(err, adb.ErrFormat) && !errors.Is(err, adb.ErrDecompressLimit) {
+					t.Errorf("%s, byte %d ^ %#x: err = %v, want ErrFormat", name, at, mask, err)
+				}
+			}
 		}
-		if !errors.Is(err, broken) || errors.Is(err, adb.ErrFormat) {
-			t.Errorf("%d bytes: err = %v, want only the input error", size, err)
+	}
+}
+
+func TestInputErrorIsKept(t *testing.T) {
+	plain := fixture(t, "package-none.apk")
+	for name, data := range map[string][]byte{
+		"none":    plain,
+		"deflate": fixture(t, "package-deflate.apk"),
+		"zstd":    zstdFile(t, plain),
+	} {
+		// A dropped HTTP body fails with io.ErrUnexpectedEOF.
+		for _, broken := range []error{errors.New("connection reset"), io.ErrUnexpectedEOF} {
+			for size := range len(data) - 1 {
+				r, err := adb.NewReader(io.MultiReader(bytes.NewReader(data[:size]), iotest.ErrReader(broken)), adb.Options{})
+				if err == nil {
+					err = drain(r)
+					_ = r.Close()
+				}
+				if !errors.Is(err, broken) || errors.Is(err, adb.ErrFormat) {
+					t.Errorf("%s, %d bytes: err = %v, want only %q", name, size, err, broken)
+				}
+			}
 		}
 	}
 }

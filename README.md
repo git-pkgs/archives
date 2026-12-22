@@ -345,6 +345,34 @@ result, err := diff.CompareWithOptions(oldReader, newReader, diff.Options{
 })
 ```
 
+### Reading Alpine ADB files
+
+The `adb` subpackage reads the ADB container that apk-tools v3 uses for packages and repository indexes. `NewReader` decompresses the file (deflate, zstd or none) and reads its tree of typed values. `Next` then steps through the signature and data blocks, with `Read` returning the current block's payload.
+
+```go
+import "github.com/git-pkgs/archives/adb"
+
+r, err := adb.NewReader(f, adb.Options{MaxDecompressedBytes: 64 << 20})
+if err != nil {
+	return err
+}
+defer r.Close()
+if r.Schema() != adb.SchemaIndex {
+	return errors.New("not a repository index")
+}
+index, err := r.Root().Object()
+if err != nil {
+	return err
+}
+packages, err := index.Field(2).Array() // ADBI_NDX_PACKAGES
+if err != nil {
+	return err
+}
+fmt.Println(packages.Len())
+```
+
+Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. Signatures are not verified, data blocks are not checked against the hashes in the tree and `Open` does not read ADB packages yet.
+
 ## Supported formats
 
 - `.zip`, `.jar`, `.whl`, `.nupkg`, `.egg`, `.vsix` (ZIP-based; members stored or compressed with Deflate, bzip2, zstd or xz)

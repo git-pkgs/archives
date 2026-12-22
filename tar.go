@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/git-pkgs/archives/internal/decompress"
 	"github.com/klauspost/compress/gzip"
 )
 
@@ -18,7 +19,7 @@ var (
 	maxArchiveEntries         = 100_000
 )
 
-var ErrDecompressLimit = errors.New("decompressed content exceeds size limit")
+var ErrDecompressLimit = decompress.ErrLimit
 var ErrEntryLimit = errors.New("archive entry count exceeds limit")
 
 const maxInitialEntryBuffer = 64 << 10
@@ -127,7 +128,7 @@ func tarContentReader(content io.Reader, compression string) (io.Reader, io.Clos
 		}
 		return r, nil, nil
 	case compressionZstd:
-		zr, err := newZstdReader(content)
+		zr, err := decompress.NewZstdReader(content)
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening zstd: %w", err)
 		}

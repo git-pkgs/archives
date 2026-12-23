@@ -65,7 +65,8 @@ func (s *compressedStream) Close() error {
 	return nil
 }
 
-func openCompressed(raw []byte) (*tarReader, error) {
+// openDetected reads a format that is only found by content through its stream.
+func openDetected(raw []byte) (*tarReader, error) {
 	stream, err := OpenStreamBytes("", raw, StreamOptions{})
 	if err != nil {
 		return nil, err

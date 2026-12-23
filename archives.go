@@ -6,10 +6,11 @@
 //   - GEM (.gem - Ruby gems with nested tar structure)
 //   - Hex (.tar - Hex packages with nested contents.tar.gz)
 //   - CONDA (.conda - v2 conda packages, zip of zstd tarballs)
+//   - ADB (.apk, Alpine v3 packages)
 //
-// The .apk extension is routed by content since Android packages are ZIP
-// and Alpine packages are gzipped tar. Filenames without a recognised
-// extension are opened by inspecting the first bytes.
+// The .apk extension is routed by content since Android packages are ZIP,
+// Alpine v2 packages are gzipped tar and v3 packages are ADB. Filenames
+// without a recognised extension are opened by inspecting the first bytes.
 //
 // The package is designed to work entirely in memory without writing to disk,
 // making it suitable for browsing cached artifacts on-demand.
@@ -37,6 +38,7 @@ const (
 	formatTarZstd    = "tar.zst"
 	formatGem        = "gem"
 	formatConda      = "conda"
+	formatADB        = "adb"
 	contentSniffSize = 512
 	compressionGzip  = "gzip"
 	compressionBzip2 = "bzip2"
@@ -152,8 +154,8 @@ func openRaw(format string, raw []byte) (Reader, error) {
 		return openGem(raw)
 	case formatConda:
 		return openConda(raw)
-	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd:
-		return openCompressed(raw)
+	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd, formatADB:
+		return openDetected(raw)
 	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
@@ -173,7 +175,7 @@ func archiveFormat(detected string) string {
 		return formatZIP
 	case "tar":
 		return formatTAR
-	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd:
+	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd, formatADB:
 		return detected
 	default:
 		return ""
@@ -233,8 +235,8 @@ func detectFormat(filename string) string {
 	}
 
 	// Check simple extensions. .apk is deliberately absent: Alpine packages
-	// are gzipped tarballs and Android packages are zips, so it falls
-	// through to content sniffing.
+	// are gzipped tarballs or ADB files and Android packages are zips, so it
+	// falls through to content sniffing.
 	ext := path.Ext(filename)
 	switch ext {
 	case ".zip", ".jar", ".whl", ".nupkg", ".egg", ".vsix":

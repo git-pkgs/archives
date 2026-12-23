@@ -1,6 +1,6 @@
 # archives
 
-A Go library for reading and browsing archive files in memory. Supports ZIP, TAR (with gzip, bzip2, xz, zstd compression), Ruby gem, Hex, and conda formats.
+A Go library for reading and browsing archive files in memory. Supports ZIP, TAR (with gzip, bzip2, xz, zstd compression), Ruby gem, Hex, conda and Alpine package formats.
 
 ## Installation
 
@@ -67,7 +67,7 @@ reader, _ := archives.OpenBytes("pkg.tgz", data)
 ```
 
 Filename mappings are used first. When a name has no supported extension,
-`Open` and `OpenBytes` detect ZIP, TAR, gzip, bzip2, xz, and zstd from the content.
+`Open` and `OpenBytes` detect ZIP, TAR, ADB, gzip, bzip2, xz and zstd from the content.
 Compressed content is inspected for TAR headers; other payloads become a single
 member named `content`. `Open` reads at most 512 bytes before rejecting an
 unsupported stream with no recognised extension.
@@ -115,7 +115,7 @@ returns the first matching entry and leaves later entries unchecked. Missing pat
 wrap `fs.ErrNotExist`; directories wrap `archives.ErrIsDir`. Limits apply per pass.
 
 The caller owns the initial input, including when construction fails. Keep it open
-until the first operation and any extracted file finish. TAR, gem, and Hex use `reopen`
+until the first operation and any extracted file finish. TAR, gem, Hex and Alpine packages use `reopen`
 for later passes; the browser closes those readers. Root detection adds a pass
 before extraction. A nil callback is allowed, but attempting another sequential
 pass wraps `errors.ErrUnsupported`. ZIP and conda buffer their compressed input
@@ -170,7 +170,7 @@ data and compression trailers beyond that marker may remain unchecked.
 
 After a ZIP member error, callers can explicitly call `stream.Recover()` to
 discard that member and continue with `Next`. The central directory provides
-the next member's offset. TAR-based formats, including conda, return
+the next member's offset. Alpine v3 packages and TAR-based formats, including conda, return
 `errors.ErrUnsupported` from `Recover`, as does a stream with no pending error.
 Cancellation and limit errors remain terminal. Recovery does not validate unread
 data in the discarded member.
@@ -180,13 +180,13 @@ its body. This also clears a size-limit rejection from `Next`, which returns the
 rejected entry alongside its error. The entry still counts toward `MaxEntries`,
 but its unread body does not consume the expanded-byte budget. Later entries can
 use the remaining budget. `Skip` rejects entries already read and does not support
-TAR-based formats or conda. Input limits, entry-count limits and cancellation
+TAR-based formats, conda or Alpine v3 packages. Input limits, entry-count limits and cancellation
 remain terminal.
 
 ZIP and conda require random access to their compressed input. `OpenStream`
 buffers that input within `MaxInputBytes`; `OpenStreamBytes(name, data, options)`
 reuses an existing byte slice without copying it. Keep that slice unchanged
-until `Close`. TAR and gem can consume a forward-only input directly.
+until `Close`. TAR, gem and Alpine packages can consume a forward-only input directly.
 
 For an existing file or another `io.ReaderAt`, use
 `OpenStreamReaderAt(name, input, size, options)` or
@@ -236,6 +236,14 @@ A TAR without this signature keeps its outer entries. Detection buffers the oute
 prefix within `MaxInputBytes`; if the contents member precedes other markers,
 that prefix includes its compressed body. Expanded file bodies remain streamed.
 `Hash` covers the original outer TAR. Detection does not verify the package checksum.
+
+Alpine v3 packages (ADB) list the directories and files recorded in the package.
+Directories that `apk mkpkg` left out appear only in `ListDir` and `NewFS`. Package
+metadata and scripts are not files in this format, so there is no `.PKGINFO` entry.
+Unsafe paths and data blocks that do not match the recorded file, size or hash return
+an error wrapping `adb.ErrFormat`. Buffered readers check everything before returning.
+Streams check a file's hash at the end of its body, read or skipped. `MaxExpandedBytes`
+also covers the package metadata and block headers. Signatures are not verified.
 
 `OpenStreamContext(ctx, ...)` and `OpenStreamBytesContext(ctx, ...)` add
 cancellation to the same operations. Checks run between reads, while skipping
@@ -371,7 +379,7 @@ if err != nil {
 fmt.Println(packages.Len())
 ```
 
-Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed or corrupt file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. An error from the input itself is wrapped without `adb.ErrFormat`. Signatures are not verified, data blocks are not checked against the hashes in the tree and `Open` does not read ADB packages yet.
+Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed or corrupt file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. An error from the input itself is wrapped without `adb.ErrFormat`. Signatures are not verified and data blocks are not checked against the hashes in the tree. To read the files of a v3 package, use `Open`, which checks those hashes.
 
 ## Supported formats
 
@@ -381,9 +389,9 @@ Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads a
 - `.gem` (Ruby gems with nested data.tar.gz)
 - `.tar` Hex packages (detected by outer markers, with nested contents.tar.gz)
 - `.conda` (v2 conda packages: zip of `pkg-*.tar.zst` and `info-*.tar.zst`, presented as one merged tar)
-- `.apk` (routed by content: Android packages open as ZIP, Alpine packages open as gzipped tar)
+- `.apk` (routed by content: Android packages open as ZIP, Alpine v2 packages open as gzipped tar and v3 packages as ADB)
 
-Filenames without a recognised extension are opened by inspecting the first bytes for a ZIP, tar, gzip, bzip2, xz, or zstd signature.
+Filenames without a recognised extension are opened by inspecting the first bytes for a ZIP, tar, ADB, gzip, bzip2, xz or zstd signature.
 
 ## License
 

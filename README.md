@@ -243,7 +243,8 @@ metadata and scripts are not files in this format, so there is no `.PKGINFO` ent
 Unsafe paths and data blocks that do not match the recorded file, size or hash return
 an error wrapping `adb.ErrFormat`. Buffered readers check everything before returning.
 Streams check a file's hash at the end of its body, read or skipped. `MaxExpandedBytes`
-also covers the package metadata and block headers. Signatures are not verified.
+also covers the package metadata and block headers, with the metadata itself limited to
+16 MiB. Signatures are not verified.
 
 `OpenStreamContext(ctx, ...)` and `OpenStreamBytesContext(ctx, ...)` add
 cancellation to the same operations. Checks run between reads, while skipping
@@ -379,7 +380,7 @@ if err != nil {
 fmt.Println(packages.Len())
 ```
 
-Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed or corrupt file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. An error from the input itself is wrapped without `adb.ErrFormat`. Signatures are not verified and data blocks are not checked against the hashes in the tree. To read the files of a v3 package, use `Open`, which checks those hashes.
+Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads as zero or empty. Offsets and lengths are checked as each value is read. A malformed or corrupt file returns an error wrapping `adb.ErrFormat`, while one over the limit wraps `archives.ErrDecompressLimit`. `MaxTreeBytes` sets a lower limit for the tree, which is held in memory. An error from the input itself is wrapped without `adb.ErrFormat`. Signatures are not verified and data blocks are not checked against the hashes in the tree. To read the files of a v3 package, use `Open`, which checks those hashes.
 
 ## Supported formats
 

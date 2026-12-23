@@ -52,6 +52,9 @@ type Options struct {
 	// MaxDecompressedBytes bounds the whole decompressed file, blocks and
 	// headers included. Zero means 512 MiB.
 	MaxDecompressedBytes int64
+	// MaxTreeBytes bounds the content of the ADB block, which is held in
+	// memory. Zero means MaxDecompressedBytes.
+	MaxTreeBytes int64
 }
 
 var (
@@ -105,13 +108,20 @@ func NewReader(r io.Reader, options Options) (*Reader, error) {
 	if limit == 0 {
 		limit = defaultMaxDecompressed
 	}
+	treeLimit := options.MaxTreeBytes
+	if treeLimit < 0 {
+		return nil, fmt.Errorf("adb: negative MaxTreeBytes %d", treeLimit)
+	}
+	if treeLimit == 0 {
+		treeLimit = limit
+	}
 	input := &inputReader{r: r}
 	content, closer, err := decompressed(input)
 	if err != nil {
 		return nil, err
 	}
 	a := &Reader{r: &limitedReader{r: content, remaining: limit, limit: limit}, input: input, closer: closer}
-	if err := a.readTree(); err != nil {
+	if err := a.readTree(treeLimit); err != nil {
 		_ = a.Close()
 		return nil, err
 	}
@@ -163,7 +173,7 @@ func decompressed(input *inputReader) (io.Reader, io.Closer, error) {
 	}
 }
 
-func (a *Reader) readTree() error {
+func (a *Reader) readTree(limit int64) error {
 	var header [2 * magicSize]byte
 	if _, err := io.ReadFull(a.r, header[:]); err != nil {
 		return a.input.readError("file header", err)
@@ -185,6 +195,9 @@ func (a *Reader) readTree() error {
 	}
 	if a.remaining < treeHeaderSize {
 		return fmt.Errorf("%w: ADB block has %d bytes", ErrFormat, a.remaining)
+	}
+	if a.remaining > limit {
+		return fmt.Errorf("%w: ADB block has %d bytes, limit is %d", ErrDecompressLimit, a.remaining, limit)
 	}
 	if a.remaining > a.r.remaining {
 		return a.r.limitError()

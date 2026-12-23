@@ -2,6 +2,7 @@ package archives
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/sha1" //nolint:gosec // a hash length apk-tools accepts
 	"crypto/sha256"
@@ -398,6 +399,46 @@ func TestAPKv3Limits(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
 		}
+	}
+}
+
+func TestAPKv3TreeLimit(t *testing.T) {
+	// A null root is a valid empty package, so only the limit rejects these.
+	for size, want := range map[int]error{apkMaxTree: nil, apkMaxTree + 1: ErrDecompressLimit} {
+		var data bytes.Buffer
+		data.WriteString("ADBd")
+		w, err := flate.NewWriter(&data, flate.BestSpeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("ADB.pckg"))
+		_, _ = w.Write(adbBlock(0, make([]byte, size)))
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stream, err := OpenStream("package.apk", &data, StreamOptions{})
+		if !errors.Is(err, want) {
+			t.Errorf("tree of %d bytes: err = %v, want %v", size, err, want)
+		}
+		if err == nil {
+			_ = stream.Close()
+		}
+	}
+}
+
+// Directories that return no entry must not keep Next from noticing.
+func TestAPKv3CanceledInDirectories(t *testing.T) {
+	b := newADBBuilder()
+	root := b.dir("")
+	ctx, cancel := context.WithCancel(t.Context())
+	s, err := newAPKStream(ctx, bytes.NewReader(b.build([]uint32{root, root, root})), StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	cancel()
+	if _, err := s.Next(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 

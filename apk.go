@@ -58,6 +58,10 @@ const (
 	// apkMaxPath is PATH_MAX on Linux. Values in the tree can be shared, so
 	// without a limit a small package could repeat a very long name.
 	apkMaxPath = 4096
+
+	// apkMaxTree bounds the metadata held in memory. The other stream limits
+	// only cover entry bodies and compressed input.
+	apkMaxTree = 16 << 20
 )
 
 // apkStream reads an Alpine v3 package. The tree lists directories with their
@@ -78,7 +82,7 @@ type apkStream struct {
 }
 
 func newAPKStream(ctx context.Context, content io.Reader, options StreamOptions) (*apkStream, error) {
-	reader, err := adb.NewReader(content, adb.Options{MaxDecompressedBytes: options.MaxExpandedBytes})
+	reader, err := adb.NewReader(content, adb.Options{MaxDecompressedBytes: options.MaxExpandedBytes, MaxTreeBytes: apkMaxTree})
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +120,11 @@ func (s *apkStream) Next() (*StreamEntry, error) {
 		}
 		if s.path == s.paths.Len() {
 			return nil, s.finish()
+		}
+		// Root directories without files return no entry, so many of them
+		// would keep this loop away from the check in Stream.Next.
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
 		}
 		entry, err := s.nextDir()
 		if entry != nil || err != nil {

@@ -16,7 +16,8 @@ var ErrInputLimit = errors.New("archive input exceeds size limit")
 // StreamOptions limits entry bodies, including skipped entries. Zero values
 // use 512 MiB for byte limits and 100,000 entries; negative values are invalid.
 // Decoder buffers and archive metadata require additional memory. For Alpine v3
-// packages, MaxExpandedBytes covers the metadata and block headers too.
+// packages, MaxExpandedBytes covers the metadata and block headers too, with
+// the metadata itself limited to 16 MiB.
 type StreamOptions struct {
 	MaxInputBytes    int64
 	MaxEntryBytes    int64

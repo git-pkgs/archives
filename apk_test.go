@@ -1,6 +1,7 @@
 package archives
 
 import (
+	"archive/tar"
 	"bytes"
 	"errors"
 	"fmt"
@@ -143,6 +144,71 @@ func TestAPKv2Truncated(t *testing.T) {
 			}
 		}
 		start = end
+	}
+
+	stream, err := OpenStream("package.apk", bytes.NewReader(data), StreamOptions{})
+	for err == nil {
+		_, err = stream.Next()
+	}
+	if err != io.EOF {
+		t.Errorf("whole package with unread bodies: err = %v, want EOF", err)
+	}
+
+	for i, end := range ends[:2] {
+		for name, open := range map[string]func() error{
+			"Open": func() error {
+				_, err := Open("package.apk", bytes.NewReader(data[:end]))
+				return err
+			},
+			"OpenBytes": func() error {
+				_, err := OpenBytes("package.apk", data[:end])
+				return err
+			},
+			"OpenStream": func() error {
+				stream, err := OpenStream("package.apk", bytes.NewReader(data[:end]), StreamOptions{})
+				for err == nil {
+					_, err = stream.Next()
+				}
+				return err
+			},
+		} {
+			if err := open(); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Errorf("%s cut after member %d: err = %v, want unexpected EOF", name, i, err)
+			}
+		}
+	}
+}
+
+// A PAX extension record is as long as the end-of-archive marker.
+func TestAPKv2EndsInExtensionHeader(t *testing.T) {
+	var entry, extension bytes.Buffer
+	tw := tar.NewWriter(&entry)
+	if err := tw.WriteHeader(&tar.Header{Name: ".PKGINFO", Mode: 0o644}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	tw = tar.NewWriter(&extension)
+	if err := tw.WriteHeader(&tar.Header{Name: "file", Mode: 0o644, PAXRecords: map[string]string{"comment": "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	var data bytes.Buffer
+	zw := gzip.NewWriter(&data)
+	for _, part := range [][]byte{entry.Bytes(), extension.Bytes()[:1024]} {
+		if _, err := zw.Write(part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenBytes("package.apk", data.Bytes()); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("err = %v, want unexpected EOF", err)
 	}
 }
 

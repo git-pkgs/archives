@@ -35,6 +35,9 @@ func newCompressedStream(ctx context.Context, content io.Reader, compression str
 	// The TAR parser also accepts v7 headers without a ustar signature.
 	_, headerErr := tar.NewReader(bytes.NewReader(prefix)).Next()
 	if magic.DetectPrefix(prefix).Format == magic.FormatTAR || headerErr == nil {
+		if compression == compressionGzip {
+			return newAlpineTarStream(buffered, closer), nil
+		}
 		return &tarStream{reader: tar.NewReader(buffered), closer: closer}, nil
 	}
 	return &compressedStream{reader: buffered, closer: closer}, nil

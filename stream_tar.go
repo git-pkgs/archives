@@ -5,11 +5,78 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
+)
+
+const (
+	tarBlockSize   = 512
+	tarTrailerSize = 2 * tarBlockSize
 )
 
 type tarStream struct {
 	reader *tar.Reader
 	closer io.Closer
+	// consumed is set for content that may be an Alpine package.
+	consumed *countingReader
+	started  bool
+	alpine   bool
+}
+
+// countingReader tracks the bytes read and the run of zero bytes ending them.
+type countingReader struct {
+	r     io.Reader
+	n     int64
+	zeros int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	i := n
+	for i > 0 && p[i-1] == 0 {
+		i--
+	}
+	if i > 0 {
+		c.zeros = 0
+	}
+	c.zeros += int64(n - i)
+	return n, err
+}
+
+// newAlpineTarStream requires the end-of-archive marker when the first entry
+// is an Alpine signature or .PKGINFO. The signature and control gzip members
+// of a package have no marker, so archive/tar reads a package cut between
+// members as complete.
+func newAlpineTarStream(r io.Reader, closer io.Closer) *tarStream {
+	consumed := &countingReader{r: r}
+	return &tarStream{reader: tar.NewReader(consumed), closer: closer, consumed: consumed}
+}
+
+func (t *tarStream) nextHeader() (*tar.Header, error) {
+	if !t.alpine {
+		h, err := t.reader.Next()
+		if err == nil && t.consumed != nil && !t.started {
+			t.alpine = h.Name == ".PKGINFO" || strings.HasPrefix(h.Name, ".SIGN.")
+		}
+		t.started = true
+		return h, err
+	}
+	// Drain the body so the bytes counted below are only padding and headers.
+	if _, err := io.Copy(io.Discard, t.reader); err != nil {
+		return nil, err
+	}
+	before := t.consumed.n
+	h, err := t.reader.Next()
+	if err != io.EOF {
+		return h, err
+	}
+	// The marker is two zero blocks after at most one block of padding. A
+	// hidden extension header read in the same call adds a block or more.
+	read := t.consumed.n - before
+	if t.consumed.zeros < tarTrailerSize || read < tarTrailerSize || read >= tarTrailerSize+tarBlockSize {
+		return nil, fmt.Errorf("alpine package has no end-of-archive marker: %w", io.ErrUnexpectedEOF)
+	}
+	return nil, io.EOF
 }
 
 func newTarStream(ctx context.Context, content io.Reader, compression string) (*tarStream, error) {
@@ -22,7 +89,7 @@ func newTarStream(ctx context.Context, content io.Reader, compression string) (*
 
 func (t *tarStream) Next() (*StreamEntry, error) {
 	for {
-		h, err := t.reader.Next()
+		h, err := t.nextHeader()
 		if err != nil {
 			return nil, err
 		}

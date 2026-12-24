@@ -15,7 +15,9 @@ var ErrInputLimit = errors.New("archive input exceeds size limit")
 
 // StreamOptions limits entry bodies, including skipped entries. Zero values
 // use 512 MiB for byte limits and 100,000 entries; negative values are invalid.
-// Decoder buffers and archive metadata require additional memory.
+// Decoder buffers and archive metadata require additional memory. For Alpine v3
+// packages, MaxExpandedBytes covers the metadata and block headers too, with
+// the metadata itself limited to 16 MiB.
 type StreamOptions struct {
 	MaxInputBytes    int64
 	MaxEntryBytes    int64
@@ -57,7 +59,8 @@ type streamSource interface {
 
 // OpenStream reads supported archives sequentially. ZIP and conda input is
 // buffered up to MaxInputBytes for random access. Hex detection buffers an outer
-// TAR prefix; TAR, gem, and Hex entry bodies are streamed. Compression detected
+// TAR prefix; TAR, gem, Hex and Alpine entry bodies are streamed. Alpine v3
+// file hashes are checked at the end of each body, read or skipped. Compression detected
 // by content exposes a non-TAR payload as one member named "content", with size -1.
 // The caller owns content and must close it when needed.
 func OpenStream(filename string, content io.Reader, options StreamOptions) (*Stream, error) {
@@ -118,6 +121,8 @@ func openStream(ctx context.Context, filename string, content io.Reader, raw []b
 		source = &plainTarStream{ctx: ctx, content: content, options: options}
 	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd:
 		source, err = newCompressedStream(ctx, content, format)
+	case formatADB:
+		source, err = newAPKStream(ctx, content, options)
 	default:
 		compression, ok := streamCompression(format)
 		if !ok {
@@ -304,9 +309,9 @@ func (s *Stream) readUnknownSize(p []byte) (int, error) {
 }
 
 // Recover abandons a failed ZIP entry so the next call to Next can continue.
-// TAR-based formats, including conda, return errors.ErrUnsupported, as does a
-// stream with no pending error. Cancellation and resource-limit errors remain
-// terminal. Recovery does not validate the discarded body.
+// Alpine v3 packages and TAR-based formats, including conda, return
+// errors.ErrUnsupported, as does a stream with no pending error. Cancellation
+// and resource-limit errors remain terminal. Recovery does not validate the discarded body.
 func (s *Stream) Recover() error {
 	if s.closed {
 		return fs.ErrClosed

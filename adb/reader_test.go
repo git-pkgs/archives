@@ -491,6 +491,37 @@ func TestDecompressLimit(t *testing.T) {
 	}
 }
 
+func TestTreeLimit(t *testing.T) {
+	data := fixture(t, "package-deflate.apk")
+	plain := fixture(t, "package-none.apk")
+	size := int64(binary.LittleEndian.Uint32(plain[8:])) - 4 // without the block header
+	for _, tc := range []struct {
+		options adb.Options
+		want    error
+	}{
+		{adb.Options{MaxTreeBytes: size}, nil},
+		{adb.Options{MaxTreeBytes: size - 1}, adb.ErrDecompressLimit},
+		{adb.Options{MaxTreeBytes: size, MaxDecompressedBytes: size}, adb.ErrDecompressLimit},
+	} {
+		r, err := adb.NewReader(bytes.NewReader(data), tc.options)
+		if err == nil {
+			err = drain(r)
+		}
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%+v: err = %v, want %v", tc.options, err, tc.want)
+		}
+	}
+
+	// The declared size is rejected before the block is read.
+	declared := file(extBlock(0, 1<<20, nil))
+	if _, err := adb.NewReader(bytes.NewReader(declared), adb.Options{MaxTreeBytes: 1 << 10}); !errors.Is(err, adb.ErrDecompressLimit) {
+		t.Errorf("1 MiB tree: err = %v, want ErrDecompressLimit", err)
+	}
+	if _, err := adb.NewReader(bytes.NewReader(data), adb.Options{MaxTreeBytes: -1}); err == nil {
+		t.Error("a negative limit was accepted")
+	}
+}
+
 func TestClosed(t *testing.T) {
 	r := open(t, fixture(t, "package-deflate.apk"))
 	for range 2 {

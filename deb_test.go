@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
@@ -61,7 +63,6 @@ func debTar(t *testing.T, compression string, entries [][2]string) []byte {
 	return out.Bytes()
 }
 
-// arMemberBytes returns one ar member: the 60 byte header, the data and the pad byte.
 func arMemberBytes(name string, data []byte) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%-16s%-12d%-6d%-6d%-8s%-10d`\n", name+"/", 0, 0, 0, "100644", len(data))
@@ -151,6 +152,107 @@ func TestOpenDeb(t *testing.T) {
 			}
 
 			sum := sha256.Sum256(raw)
+			if got, err := r.Hash("sha256"); err != nil || got != hex.EncodeToString(sum[:]) {
+				t.Errorf("Hash = %q, %v; want the digest of the outer .deb", got, err)
+			}
+		})
+	}
+}
+
+func TestOpenDebControlOverridesDataCollision(t *testing.T) {
+	data := debTar(t, "gz", [][2]string{{"./DEBIAN/control", "Package: fake\n"}, {"./usr/bin/hello", "hi\n"}})
+	control := debTar(t, "gz", [][2]string{{"./control", "Package: real\n"}})
+	raw := arArchive(
+		arMemberBytes("debian-binary", []byte("2.0\n")),
+		arMemberBytes("control.tar.gz", control),
+		arMemberBytes("data.tar.gz", data),
+	)
+	r, err := OpenBytes("x_1.0_all.deb", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	rc, err := r.Extract("DEBIAN/control")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rc.Close() }()
+	got, err := io.ReadAll(rc)
+	if err != nil || string(got) != "Package: real\n" {
+		t.Errorf("DEBIAN/control = %q, %v; want the control tarball's file, as dpkg-deb -R extracts it", got, err)
+	}
+}
+
+func TestOpenDebBuiltByDpkgDeb(t *testing.T) {
+	data, err := os.ReadFile("testdata/debtest_1.2.3-4_all.deb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// dpkg-deb writes member names without the trailing slash the other tests use.
+	if !bytes.HasPrefix(data[len(arMagic):], []byte("debian-binary ")) {
+		t.Fatalf("fixture has an unexpected first member: %q", data[len(arMagic):len(arMagic)+16])
+	}
+	var numbers strings.Builder
+	for i := range 1000 {
+		fmt.Fprintln(&numbers, i+1)
+	}
+	want := map[string]struct {
+		mode    fs.FileMode
+		content string // not compared for directories and the symlink
+	}{
+		"DEBIAN/control":                {0o644, "Package: debtest\nVersion: 1.2.3-4\nArchitecture: all\nMaintainer: Test <test@example.com>\nDescription: deb reader fixture\n A package for testing the deb reader.\n"},
+		"DEBIAN/postinst":               {0o755, "#!/bin/sh\nexit 0\n"},
+		"usr/":                          {fs.ModeDir | 0o755, ""},
+		"usr/share/":                    {fs.ModeDir | 0o755, ""},
+		"usr/share/debtest/":            {fs.ModeDir | 0o755, ""},
+		"usr/share/debtest/empty/":      {fs.ModeDir | 0o755, ""},
+		"usr/share/debtest/hello.txt":   {0o644, "hello from deb\n"},
+		"usr/share/debtest/link":        {fs.ModeSymlink | 0o777, ""},
+		"usr/share/debtest/numbers.txt": {0o644, numbers.String()},
+	}
+	built := time.Unix(1704164645, 0)
+
+	for name, open := range map[string]func() (Reader, error){
+		"Open":      func() (Reader, error) { return Open("debtest_1.2.3-4_all.deb", bytes.NewReader(data)) },
+		"OpenBytes": func() (Reader, error) { return OpenBytes("debtest_1.2.3-4_all.deb", data) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			files, err := r.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(files) != len(want) {
+				t.Fatalf("List = %d entries, want %d: %+v", len(files), len(want), files)
+			}
+			for _, f := range files {
+				w, ok := want[f.Path]
+				if !ok {
+					t.Errorf("unexpected entry %q", f.Path)
+					continue
+				}
+				if fs.FileMode(f.Mode) != w.mode || f.IsDir != w.mode.IsDir() || !f.ModTime.Equal(built) {
+					t.Errorf("%s = mode %v dir %v mtime %v, want mode %v mtime %v", f.Path, fs.FileMode(f.Mode), f.IsDir, f.ModTime, w.mode, built)
+				}
+				if f.IsDir || w.mode&fs.ModeSymlink != 0 {
+					continue
+				}
+				rc, err := r.Extract(f.Path)
+				if err != nil {
+					t.Errorf("Extract(%s): %v", f.Path, err)
+					continue
+				}
+				got, err := io.ReadAll(rc)
+				_ = rc.Close()
+				if err != nil || string(got) != w.content {
+					t.Errorf("%s = %q, %v", f.Path, got, err)
+				}
+			}
+			sum := sha256.Sum256(data)
 			if got, err := r.Hash("sha256"); err != nil || got != hex.EncodeToString(sum[:]) {
 				t.Errorf("Hash = %q, %v; want the digest of the outer .deb", got, err)
 			}

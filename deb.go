@@ -16,11 +16,8 @@ const (
 	debPrefix    = "DEBIAN/"
 )
 
-// openDeb reads a Debian binary package: an ar archive whose members are
-// debian-binary, control.tar.* and data.tar.*. The reader presents the data
-// tarball as the root tree and the control tarball under DEBIAN/, the layout
-// of dpkg-deb -R, merged into one tarReader the way a .conda package is.
-// raw stays the outer .deb so Hash matches the digest the archive publishes.
+// openDeb lays a package out as dpkg-deb -R does. raw stays the outer .deb so
+// Hash matches the digest the archive publishes.
 func openDeb(raw []byte) (*tarReader, error) {
 	members, err := readArMembers(raw)
 	if err != nil {
@@ -51,7 +48,7 @@ func openDeb(raw []byte) (*tarReader, error) {
 	for _, part := range []struct {
 		member *arMember
 		prefix string
-	}{{data, ""}, {control, debPrefix}} {
+	}{{control, debPrefix}, {data, ""}} {
 		compression, err := debCompression(part.member.name)
 		if err != nil {
 			return nil, err
@@ -81,8 +78,6 @@ func openDeb(raw []byte) (*tarReader, error) {
 	return &tarReader{raw: raw, files: files, index: index}, nil
 }
 
-// debEntry gives an entry the path dpkg-deb -R would extract it to: without
-// the leading "./" of the tarball, under prefix. The "." entry for the root is dropped.
 func debEntry(entry tarFileEntry, prefix string) (tarFileEntry, bool) {
 	name := strings.TrimPrefix(entry.info.Path, "./")
 	if name == "" || name == "." || name == "./" {
@@ -118,10 +113,7 @@ type arMember struct {
 	data []byte
 }
 
-// readArMembers parses the common ar format: an 8 byte magic, then for each
-// member a 60 byte ASCII header and its data, padded to an even length. Member
-// data aliases raw. Long GNU names ("//" and "/N") are not needed for the three
-// members of a deb and are reported rather than guessed at.
+// readArMembers rejects long member names ("//", "/N", "#1/N"), which a deb never uses.
 func readArMembers(raw []byte) ([]arMember, error) {
 	if !bytes.HasPrefix(raw, []byte(arMagic)) {
 		return nil, fmt.Errorf("not an ar archive")

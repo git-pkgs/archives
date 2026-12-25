@@ -38,6 +38,7 @@ const (
 	formatTarZstd    = "tar.zst"
 	formatGem        = "gem"
 	formatConda      = "conda"
+	formatDeb        = "deb"
 	formatADB        = "adb"
 	contentSniffSize = 512
 	compressionGzip  = "gzip"
@@ -154,6 +155,8 @@ func openRaw(format string, raw []byte) (Reader, error) {
 		return openGem(raw)
 	case formatConda:
 		return openConda(raw)
+	case formatDeb:
+		return openDeb(raw)
 	case compressionGzip, compressionBzip2, compressionXZ, compressionZstd, formatADB:
 		return openDetected(raw)
 	default:
@@ -249,6 +252,8 @@ func detectFormat(filename string) string {
 		return formatGem
 	case ".conda":
 		return formatConda
+	case ".deb", ".udeb":
+		return formatDeb
 	default:
 		return ""
 	}

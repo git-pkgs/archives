@@ -1,6 +1,6 @@
 # archives
 
-A Go library for reading and browsing archive files in memory. Supports ZIP, TAR (with gzip, bzip2, xz, zstd compression), Ruby gem, Hex, conda and Alpine package formats.
+A Go library for reading and browsing archive files in memory. Supports ZIP, TAR (with gzip, bzip2, xz, zstd compression), Ruby gem, Hex, conda, Debian and Alpine package formats.
 
 ## Installation
 
@@ -389,6 +389,7 @@ Field IDs come from apk-tools' `apk_adb.h`. Unset fields are null, which reads a
 - gzip, bzip2, xz and zstd compressed single files, detected by content
 - `.gem` (Ruby gems with nested data.tar.gz)
 - `.tar` Hex packages (detected by outer markers, with nested contents.tar.gz)
+- `.deb`, `.udeb` (Debian packages: `data.tar.*` as the root tree and `control.tar.*` under `DEBIAN/`, as `dpkg-deb -R` extracts them; gzip, bzip2, xz, zstd or uncompressed members; opened by `Open` and `OpenBytes` only, not the streaming or browsing APIs)
 - `.conda` (v2 conda packages: zip of `pkg-*.tar.zst` and `info-*.tar.zst`, presented as one merged tar)
 - `.apk` (routed by content: Android packages open as ZIP, Alpine v2 packages open as gzipped tar and v3 packages as ADB)
 

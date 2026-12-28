@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -508,6 +509,30 @@ func TestExtractAllWithPrefix(t *testing.T) {
 	}
 	assertFileContent(t, filepath.Join(dir, "main.go"), "package main")
 	assertFileContent(t, filepath.Join(dir, "util", "helper.go"), "package util")
+}
+
+func TestExtractAllBrowser(t *testing.T) {
+	raw := browseTar(t, "docs/", "README.md", "src/main.go", "src/util.go")
+	for _, name := range []string{"test.tar", "test.tar.gz", "test.zip"} {
+		t.Run(name, func(t *testing.T) {
+			data := streamTestArchive(t, name, raw)
+			reopen := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
+			b, err := OpenBrowser(name, bytes.NewReader(data), reopen, BrowseOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := ExtractAll(b, dir); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{"README.md", "src/main.go", "src/util.go"} {
+				assertFileContent(t, filepath.Join(dir, filepath.FromSlash(file)), "body: "+file)
+			}
+			if info, err := os.Stat(filepath.Join(dir, "docs")); err != nil || !info.IsDir() {
+				t.Errorf("docs = %v, %v; want a directory", info, err)
+			}
+		})
+	}
 }
 
 func createTarWithEntry(t *testing.T, name string) []byte {

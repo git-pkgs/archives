@@ -9,6 +9,6 @@ import (
 
 // ExtractAll returns an error wrapping errors.ErrUnsupported under TinyGo,
 // which lacks os.Root.
-func ExtractAll(r Reader, dir string, opts ...ExtractOption) error {
+func ExtractAll(r ListExtractor, dir string, opts ...ExtractOption) error {
 	return fmt.Errorf("archives: disk extraction not available on this target: %w", errors.ErrUnsupported)
 }

@@ -92,17 +92,23 @@ func (o Options) withDefaults() (Options, error) {
 	return o, nil
 }
 
-// Compare generates a diff between two archive readers with the default
-// Options.
-func Compare(oldReader, newReader archives.Reader) (*CompareResult, error) {
+// Compare generates a diff between two archives with the default Options.
+func Compare(oldReader, newReader archives.ListExtractor) (*CompareResult, error) {
 	return CompareWithOptions(oldReader, newReader, Options{})
 }
 
-// CompareWithOptions generates a diff between two archive readers, reading no
+// CompareWithOptions generates a diff between two archives, reading no
 // more from each than opts allows. Exceeding a limit returns an error wrapping
 // archives.ErrEntrySizeLimit, archives.ErrDecompressLimit or
 // archives.ErrEntryLimit instead of a partial diff.
-func CompareWithOptions(oldReader, newReader archives.Reader, opts Options) (*CompareResult, error) {
+//
+// Files are read one at a time. An archives.Browser usually decompresses the
+// archive again for every file; see archives.ListExtractor. A file that
+// cannot be read from an archives.Reader is left out of the line counts, or out
+// of the result if it is in both archives. With any other ListExtractor the
+// failure may affect every file, as when a Browser cannot reopen its input, so
+// it is returned as an error.
+func CompareWithOptions(oldReader, newReader archives.ListExtractor, opts Options) (*CompareResult, error) {
 	opts, err := opts.withDefaults()
 	if err != nil {
 		return nil, err
@@ -195,7 +201,7 @@ func CompareWithOptions(oldReader, newReader archives.Reader, opts Options) (*Co
 
 // compareFile compares a single file between old and new archives.
 // Returns the diff and false if the file should be skipped, or an error when
-// reading it exceeds a limit.
+// reading it fails in a way that ends the comparison.
 func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, newBudget *readBudget, diffs *diffBudget) (FileDiff, bool, error) {
 	inOld := oldInfo.Path != ""
 	inNew := newInfo.Path != ""
@@ -204,7 +210,7 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 	case inOld && !inNew:
 		fd := FileDiff{Path: path, Type: TypeDeleted}
 		content, err := oldBudget.read(path)
-		if isLimitError(err) {
+		if oldBudget.fatal(err) {
 			return FileDiff{}, false, err
 		}
 		if err == nil {
@@ -222,7 +228,7 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 	case !inOld && inNew:
 		fd := FileDiff{Path: path, Type: TypeAdded}
 		content, err := newBudget.read(path)
-		if isLimitError(err) {
+		if newBudget.fatal(err) {
 			return FileDiff{}, false, err
 		}
 		if err == nil {
@@ -241,11 +247,11 @@ func compareFile(path string, oldInfo, newInfo archives.FileInfo, oldBudget, new
 
 	default:
 		oldContent, err1 := oldBudget.read(path)
-		if isLimitError(err1) {
+		if oldBudget.fatal(err1) {
 			return FileDiff{}, false, err1
 		}
 		newContent, err2 := newBudget.read(path)
-		if isLimitError(err2) {
+		if newBudget.fatal(err2) {
 			return FileDiff{}, false, err2
 		}
 		if err1 != nil || err2 != nil {
@@ -315,9 +321,18 @@ func isLimitError(err error) bool {
 // readBudget reads files from one archive within its limits.
 type readBudget struct {
 	label     string // "old" or "new", for errors
-	reader    archives.Reader
+	reader    archives.ListExtractor
 	opts      Options
 	remaining int64
+}
+
+// fatal reports whether an error from read ends the comparison.
+func (b *readBudget) fatal(err error) bool {
+	if err == nil {
+		return false
+	}
+	_, buffered := b.reader.(archives.Reader)
+	return !buffered || isLimitError(err)
 }
 
 func (b *readBudget) read(path string) ([]byte, error) {

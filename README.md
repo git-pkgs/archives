@@ -309,6 +309,26 @@ Import `io/fs` for these functions. Paths use `/` separators and `"."` for the r
 
 Keep the reader open while using the filesystem. Closing an individual file leaves the reader open.
 
+### Using a browser
+
+`NewFS`, `ExtractAll` and `diff.Compare` accept a `ListExtractor`, which has only `List` and `Extract`, so they take a `Browser` as well as a `Reader`:
+
+```go
+browser, err := archives.OpenBrowser("package.tar.gz", content, reopen, archives.BrowseOptions{})
+if err != nil {
+    return err
+}
+if err := archives.ExtractAll(browser, dir); err != nil {
+    return err
+}
+```
+
+TAR, gem, Hex and Alpine packages need a `reopen` callback here. ZIP and conda input is not reopened, but for every format each file read decompresses the archive again up to that file. `DetectRoot` adds another pass per file. For ZIP, `OpenBrowserReaderAt` skips the earlier entries without decompressing them. Reading many files from a large archive through a browser is slow otherwise, so use `Open` if its contents fit in memory.
+
+`BrowseOptions.Limits` applies to each pass, so `ExtractAll` and `diff.Compare` can decompress up to `MaxExpandedBytes` once per file. The defaults allow 100,000 files and 512 MiB of decompression for each one. `WithMaxBytes` and `diff.Options` count the bytes of the files they write or compare, and the bytes decompressed to reach each file count against `BrowseOptions.Limits`. For untrusted input, lower `MaxEntries` and `MaxExpandedBytes`.
+
+A browser allows one extracted file at a time, so `NewFS` over a browser reads each file into memory when it is opened. Several files can then be open at once. `diff.Compare` returns an error if a file cannot be read from a browser.
+
 ### Extracting to disk
 
 `ExtractAll` writes every entry under a target directory, creating it and any intermediate directories. Entry names are validated with `filepath.Localize` so absolute paths and `..` segments that would escape the target return `ErrUnsafePath` naming the offending entry.

@@ -1,11 +1,13 @@
 package archives
 
 import (
+	"bytes"
 	"io"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,11 +17,12 @@ const (
 	fsOpReadDir = "readdir"
 )
 
-// FS is a read-only filesystem over a Reader. The Reader must remain open
-// while the filesystem and its files are in use.
+// FS is a read-only filesystem over a Reader or another ListExtractor, which
+// must remain usable while the filesystem and its files are in use.
 type FS struct {
-	reader Reader
+	reader ListExtractor
 	nodes  map[string]*fsNode
+	mu     sync.Mutex // serializes extraction in readAll
 }
 
 type fsNode struct {
@@ -39,8 +42,13 @@ var (
 // removed from archive names; other invalid fs paths and file/directory
 // conflicts return fs.ErrInvalid. The first entry for each path is used.
 // Symlinks and other special entries can be listed, but cannot be opened.
-// Closing an opened file does not close r; the caller owns the Reader.
-func NewFS(r Reader) (*FS, error) {
+// Closing an opened file does not close r; the caller owns it.
+//
+// If r is not a Reader, as with a Browser, Open reads the whole file into
+// memory, so several files can be open at once even though r allows only one.
+// A Browser usually decompresses the archive again for every opened file; see
+// ListExtractor.
+func NewFS(r ListExtractor) (*FS, error) {
 	entries, err := r.List()
 	if err != nil {
 		return nil, &fs.PathError{Op: fsOpNew, Path: ".", Err: err}
@@ -137,11 +145,33 @@ func (f *FS) Open(name string) (fs.File, error) {
 	if !node.info.Mode().IsRegular() {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
-	file.content, err = f.reader.Extract(node.info.entry.Path)
+	file.content, err = f.extract(node.info.entry.Path)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
 	return file, nil
+}
+
+func (f *FS) extract(name string) (io.ReadCloser, error) {
+	if r, ok := f.reader.(Reader); ok {
+		return r.Extract(name)
+	}
+	content, err := f.readAll(name)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(content)), nil
+}
+
+func (f *FS) readAll(name string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rc, err := f.reader.Extract(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	return io.ReadAll(rc)
 }
 
 // Stat returns metadata for a file or directory without extracting its contents.

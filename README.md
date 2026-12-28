@@ -325,6 +325,8 @@ if err := archives.ExtractAll(browser, dir); err != nil {
 
 TAR, gem, Hex and Alpine packages need a `reopen` callback here. ZIP and conda input is not reopened, but for every format each file read decompresses the archive again up to that file. `DetectRoot` adds another pass per file. For ZIP, `OpenBrowserReaderAt` skips the earlier entries without decompressing them. Reading many files from a large archive through a browser is slow otherwise, so use `Open` if its contents fit in memory.
 
+`BrowseOptions.Limits` applies to each pass, so `ExtractAll` and `diff.Compare` can decompress up to `MaxExpandedBytes` once per file. The defaults allow 100,000 files and 512 MiB of decompression for each one. `WithMaxBytes` and `diff.Options` count the bytes of the files they write or compare, and the bytes decompressed to reach each file count against `BrowseOptions.Limits`. For untrusted input, lower `MaxEntries` and `MaxExpandedBytes`.
+
 A browser allows one extracted file at a time, so `NewFS` over a browser reads each file into memory when it is opened. Several files can then be open at once. `diff.Compare` returns an error if a file cannot be read from a browser.
 
 ### Extracting to disk

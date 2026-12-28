@@ -30,7 +30,10 @@ type deferredChmod struct {
 // elements that escape dir, and platform-invalid names cause ExtractAll to
 // return ErrUnsafePath wrapping the offending entry name. Entries that the
 // archive marks as non-regular (symlinks, devices) are skipped.
-func ExtractAll(r Reader, dir string, opts ...ExtractOption) error {
+//
+// Files are extracted one at a time. A Browser usually decompresses the archive
+// again for every file; see ListExtractor.
+func ExtractAll(r ListExtractor, dir string, opts ...ExtractOption) error {
 	var cfg extractConfig
 	for _, opt := range opts {
 		opt(&cfg)
@@ -69,7 +72,7 @@ func ExtractAll(r Reader, dir string, opts ...ExtractOption) error {
 	return applyDirModes(root, dirModes)
 }
 
-func extractEntry(r Reader, root *os.Root, entry FileInfo, remaining *int64) (*deferredChmod, error) {
+func extractEntry(r ListExtractor, root *os.Root, entry FileInfo, remaining *int64) (*deferredChmod, error) {
 	name := path.Clean(strings.TrimSuffix(entry.Path, "/"))
 	if name == "." || name == "" {
 		return nil, nil

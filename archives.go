@@ -59,18 +59,29 @@ type FileInfo struct {
 	CompressedSize int64     // Compressed size (if available)
 }
 
-// Reader provides methods to browse and extract files from archives.
-type Reader interface {
+// ListExtractor lists an archive's entries and extracts them one at a time.
+// Reader and *Browser both implement it. Finish and close each extracted file
+// before the next call, unless the implementation allows otherwise.
+//
+// A Browser starts again from the beginning of the archive on every Extract and
+// decompresses the entries before the requested file. TAR-based input is also
+// reopened. Only ZIP input opened with OpenBrowserReaderAt skips those entries.
+type ListExtractor interface {
 	// List returns all files in the archive.
 	List() ([]FileInfo, error)
-
-	// ListDir returns files in a specific directory path.
-	// Use "" or "/" for root directory.
-	ListDir(dirPath string) ([]FileInfo, error)
 
 	// Extract reads a specific file from the archive.
 	// Returns io.ReadCloser for the file content.
 	Extract(filePath string) (io.ReadCloser, error)
+}
+
+// Reader provides methods to browse and extract files from archives.
+type Reader interface {
+	ListExtractor
+
+	// ListDir returns files in a specific directory path.
+	// Use "" or "/" for root directory.
+	ListDir(dirPath string) ([]FileInfo, error)
 
 	// Hash returns the hex-encoded digest of the raw archive bytes using
 	// the named algorithm. Supported algorithms are SHA256, SHA512, SHA1
